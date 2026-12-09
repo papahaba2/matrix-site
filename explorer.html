@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Matrix explorer (light)</title>
+<style>
+:root{--bg:#0b0d12;--card:#12151d;--line:#232936;--text:#e8ebf2;--mut:#8892a6;--acc:#5b8cff;--ok:#37c26a}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,"Segoe UI",Roboto,Arial}
+.wrap{max-width:1000px;margin:0 auto;padding:24px 16px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);margin-bottom:18px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+input{background:#0a0c11;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;width:260px}
+button{cursor:pointer;border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;background:var(--acc);color:#fff;margin-left:8px}
+table{width:100%;border-collapse:collapse;font:12px/1.5 ui-monospace,Consolas,monospace}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #1a1f2a}
+th{color:var(--mut);font-weight:500}
+a{color:var(--acc);text-decoration:none;cursor:pointer}.mono{word-break:break-all}
+.mut{color:var(--mut)}.ok{color:var(--ok)}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Matrix explorer <span class="mut" style="font-size:14px">(light)</span></h1>
+  <div class="sub" id="net">connecting... · RPC <span id="rpcu"></span></div>
+
+  <div class="card">
+    <div class="row">
+      <input id="q" placeholder="block number или tx hash">
+      <button id="go">Найти</button>
+      <button id="refresh" style="background:#1b2130">Обновить</button>
+    </div>
+    <div id="searchOut" style="margin-top:10px;font-size:13px"></div>
+  </div>
+
+  <div class="card">
+    <div style="margin-bottom:8px" class="mut">Последние блоки</div>
+    <div id="blocks"></div>
+  </div>
+
+  <div class="card">
+    <div style="margin-bottom:8px" class="mut">Блок / транзакции</div>
+    <div id="detail" class="mut">Выбери блок или введи номер.</div>
+  </div>
+</div>
+
+<script>
+const RPC = new URLSearchParams(location.search).get('rpc') || localStorage.getItem('matrix_rpc') || 'http://127.0.0.1:8545';
+document.getElementById('rpcu').textContent = RPC;
+
+async function rpc(method, params = []) {
+  const res = await fetch(RPC, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params })
+  });
+  const j = await res.json();
+  if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+  return j.result;
+}
+const hex = n => '0x' + Number(n).toString(16);
+const fromHex = h => h ? parseInt(h, 16) : 0;
+const fmtDot = weiHex => {
+  const v = BigInt(weiHex || '0x0');
+  const whole = v / 10n ** 18n;
+  const frac = (v % 10n ** 18n).toString().padStart(18, '0').slice(0, 6).replace(/0+$/, '');
+  return whole.toString() + (frac ? '.' + frac : '');
+};
+const short = (h, n = 12) => h ? h.slice(0, n) + '…' + h.slice(-6) : '';
+
+function table(rows, head) {
+  const t = document.createElement('table');
+  t.innerHTML = '<tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr>';
+  for (const r of rows) {
+    const tr = document.createElement('tr');
+    for (const c of r) tr.appendChild(typeof c === 'object' ? c : Object.assign(document.createElement('td'), { textContent: String(c), className: '' }));
+    t.appendChild(tr);
+  }
+  return t;
+}
+const cell = (text, cls = '', handler = null) => {
+  const td = document.createElement('td');
+  td.textContent = text; if (cls) td.className = cls;
+  if (handler) td.onclick = handler;
+  return td;
+};
+const link = (text, handler) => {
+  const td = document.createElement('td'); const a = document.createElement('a');
+  a.textContent = text; a.onclick = handler; td.appendChild(a); return td;
+};
+
+async function netInfo() {
+  try {
+    const [bn, cid] = await Promise.all([rpc('eth_blockNumber'), rpc('eth_chainId')]);
+    document.getElementById('net').innerHTML =
+      `Chain ID <b>${fromHex(cid)}</b> · Height <b>${fromHex(bn)}</b> · RPC <span class="mono">${RPC}</span>`;
+  } catch (e) {
+    document.getElementById('net').innerHTML = `<span style="color:#ff5c6c">RPC недоступен: ${e.message}</span>`;
+  }
+}
+
+async function loadBlocks() {
+  try {
+    const bn = fromHex(await rpc('eth_blockNumber'));
+    const rows = [];
+    for (let n = bn; n > Math.max(0, bn - 12); n--) {
+      const b = await rpc('eth_getBlockByNumber', [hex(n), false]);
+      if (!b) continue;
+      rows.push([
+        link(String(n), () => showBlock(n)),
+        short(b.hash),
+        String(b.transactions.length),
+        new Date(fromHex(b.timestamp) * 1000).toLocaleTimeString(),
+        short(b.miner)
+      ]);
+    }
+    const box = document.getElementById('blocks'); box.innerHTML = '';
+    box.appendChild(table(rows, ['#', 'hash', 'txs', 'time', 'miner']));
+  } catch (e) {
+    document.getElementById('blocks').textContent = 'Ошибка: ' + e.message;
+  }
+}
+
+async function showBlock(n) {
+  const d = document.getElementById('detail');
+  d.innerHTML = 'loading...';
+  try {
+    const b = await rpc('eth_getBlockByNumber', [hex(n), true]);
+    if (!b) { d.textContent = 'Блок не найден'; return; }
+    d.innerHTML = '';
+    const info = document.createElement('div');
+    info.style.cssText = 'margin-bottom:10px;font-size:13px';
+    info.innerHTML = `<b>Block ${fromHex(b.number)}</b> · hash <span class="mono">${b.hash}</span><br>
+      parent <span class="mono">${b.parentHash}</span><br>
+      time <span class="ok">${new Date(fromHex(b.timestamp) * 1000).toLocaleString()}</span> ·
+      gas used ${fromHex(b.gasUsed)} / ${fromHex(b.gasLimit)} ·
+      miner <span class="mono">${b.miner}</span>`;
+    d.appendChild(info);
+    if (!b.transactions.length) { d.appendChild(Object.assign(document.createElement('div'), { className: 'mut', textContent: 'Нет транзакций' })); return; }
+    const rows = b.transactions.map(tx => [
+      link(short(tx.hash, 16), () => showTx(tx.hash)),
+      short(tx.from), short(tx.to),
+      fmtDot(tx.value), fmtDot((BigInt(tx.gasPrice || '0x0') * BigInt(tx.gas || '0x0')).toString())
+    ]);
+    d.appendChild(table(rows, ['tx', 'from', 'to', 'dots', 'fee dots']));
+  } catch (e) { d.textContent = 'Ошибка: ' + e.message; }
+}
+
+async function showTx(hash) {
+  const d = document.getElementById('detail');
+  d.innerHTML = 'loading...';
+  try {
+    const [tx, rc] = await Promise.all([
+      rpc('eth_getTransactionByHash', [hash]),
+      rpc('eth_getTransactionReceipt', [hash])
+    ]);
+    if (!tx) { d.textContent = 'Транзакция не найдена'; return; }
+    d.innerHTML = '';
+    const info = document.createElement('div');
+    info.style.cssText = 'font-size:13px';
+    info.innerHTML = `<b>Tx</b> <span class="mono">${tx.hash}</span><br>
+      status <b>${rc ? (rc.status === '0x1' ? '<span class="ok">success</span>' : '<span style="color:#ff5c6c">failed</span>') : 'pending'}</b> ·
+      block ${rc ? fromHex(rc.blockNumber) : '—'} · gas used ${rc ? fromHex(rc.gasUsed) : '—'}<br>
+      from <span class="mono">${tx.from}</span><br>
+      to <span class="mono">${tx.to}</span><br>
+      value <b>${fmtDot(tx.value)} dots</b> · gas price ${fmtDot(tx.gasPrice)} dots/gas · nonce ${fromHex(tx.nonce)}`;
+    d.appendChild(info);
+  } catch (e) { d.textContent = 'Ошибка: ' + e.message; }
+}
+
+document.getElementById('go').onclick = async () => {
+  const q = document.getElementById('q').value.trim();
+  const out = document.getElementById('searchOut');
+  out.textContent = '';
+  if (!q) return;
+  if (/^\d+$/.test(q)) return showBlock(Number(q));
+  if (/^0x[0-9a-fA-F]{64}$/.test(q)) return showTx(q);
+  out.textContent = 'Введите номер блока или hash транзакции (0x…)';
+};
+document.getElementById('refresh').onclick = () => { netInfo(); loadBlocks(); };
+
+netInfo(); loadBlocks();
+setInterval(loadBlocks, 5000);
+</script>
+</body>
+</html>
