@@ -150,6 +150,11 @@ function diagnostics(wallet) {
     'кошелёк: ' + (wallet ? (wallet.isMetaMask ? 'MetaMask' : (wallet.isRabby ? 'Rabby' : wallet.isTrust ? 'Trust' : 'какой-то инжект')) : '—'),
     'ethers.js: ' + (typeof ethers !== 'undefined' ? 'загружен' : 'НЕ загружен (нет интернета?)')
   ];
+  if (location.protocol === 'file:') {
+    lines.push('', 'ВНИМАНИЕ: страница открыта как файл (file://). MetaMask НЕ внедряется в file:// страницы.');
+    lines.push('Открой через локальный http-сервер: http://127.0.0.1:8080/dex.html');
+    lines.push('Или запусти G:\matrix\start_ui.bat — он поднимет сервер и откроет браузер.');
+  }
   if (location.protocol === 'https:' && RPC.startsWith('http:')) {
     lines.push('', 'ВНИМАНИЕ: https-страница + http-RPC = mixed content, браузер может блокировать запросы к ноде.');
     lines.push('Открой локальную версию: http://127.0.0.1:8080/dex.html');
