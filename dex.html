@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MiniSwap — Matrix testnet</title>
 <style>
-:root{--bg:#0b0d12;--card:#12151d;--line:#232936;--text:#e8ebf2;--mut:#8892a6;--acc:#5b8cff;--ok:#37c26a;--err:#ff5c6c}
+:root{--bg:#0b0d12;--card:#12151d;--line:#232936;--text:#e8ebf2;--mut:#8892a6;--acc:#5b8cff;--ok:#37c26a;--err:#ff5c6c;--warn:#e0b25c}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,"Segoe UI",Roboto,Arial;display:flex;justify-content:center;padding:28px 14px}
 .wrap{width:100%;max-width:440px}
@@ -23,11 +23,14 @@ button:disabled{opacity:.5;cursor:default}
 .arrow span{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:3px 10px;cursor:pointer;color:var(--mut)}
 #status{margin-top:10px;font-size:12px;min-height:18px;color:var(--ok);word-break:break-word}
 #status.err{color:var(--err)}
+#status.warn{color:var(--warn)}
 .row{display:flex;gap:8px}
 .row button{margin-top:0}
+.row input{background:#0a0c11;color:var(--text);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font:inherit;width:100%}
 .mut{color:var(--mut);font-size:12px}
 .link{color:var(--acc);text-decoration:none}
 h2{font-size:13px;color:var(--mut);font-weight:600;margin:0 0 10px;text-transform:uppercase;letter-spacing:.04em}
+.diag{background:#0a0c11;border:1px dashed var(--line);border-radius:10px;padding:10px;font:12px/1.6 ui-monospace,Consolas,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word}
 </style>
 </head>
 <body>
@@ -38,7 +41,12 @@ h2{font-size:13px;color:var(--mut);font-weight:600;margin:0 0 10px;text-transfor
   <div class="card">
     <div class="mut" style="margin-bottom:8px">Кошелёк: <span id="who" style="color:var(--text)">не подключён</span></div>
     <button class="sec" id="connect">Подключить MetaMask</button>
-    <button class="sec" id="mint" disabled>Получить тестовые 10 MTA + 10 MTB (бесплатно)</button>
+    <button class="sec" id="check">Проверить MetaMask ещё раз</button>
+    <div id="status" style="margin-top:10px"></div>
+    <div style="display:none" id="diagBox">
+      <div class="mut" style="margin:10px 0 6px">Диагностика:</div>
+      <div class="diag" id="diag"></div>
+    </div>
   </div>
 
   <div class="card">
@@ -58,17 +66,18 @@ h2{font-size:13px;color:var(--mut);font-weight:600;margin:0 0 10px;text-transfor
     <div class="bal"><span>Баланс: <span id="balOut">—</span></span><span id="rate"></span></div>
 
     <button id="swap" disabled>Swap</button>
-    <div id="status"></div>
+    <div id="swapStatus" style="margin-top:10px;font-size:12px;min-height:18px;color:var(--ok)"></div>
   </div>
 
   <div class="card">
     <h2>Ликвидность</h2>
-    <div class="row">
-      <div style="flex:1"><input id="liqA" placeholder="MTA" inputmode="decimal"></div>
-      <div style="flex:1"><input id="liqB" placeholder="MTB" inputmode="decimal"></div>
+    <div class="row" style="margin-bottom:8px">
+      <input id="liqA" placeholder="MTA">
+      <input id="liqB" placeholder="MTB">
     </div>
     <button class="sec" id="addLiq" disabled>Добавить ликвидность</button>
     <div class="mut" id="poolInfo" style="margin-top:8px">—</div>
+    <button class="sec" id="mint" disabled style="margin-top:8px">Получить тестовые 10 MTA + 10 MTB (бесплатно)</button>
   </div>
 
   <div class="card">
@@ -100,12 +109,11 @@ const SWAP_ABI = [
   'function addLiquidity(uint256,uint256) returns (uint256)',
   'function getAmountOut(uint256,uint256,uint256) view returns (uint256)',
   'function getPriceAInB() view returns (uint256)',
+  'function getPriceBInA() view returns (uint256)',
   'function reserveA() view returns (uint256)',
   'function reserveB() view returns (uint256)',
-  'function lpShares(address) view returns (uint256)',
-  'function totalLPShares() view returns (uint256)'
+  'function lpShares(address) view returns (uint256)'
 ];
-const ABI_RAW = ['function getPriceAInB() view returns (uint256)'];
 
 const $ = id => document.getElementById(id);
 let provider, signer, account, aToB = true;
@@ -121,15 +129,55 @@ const mtaRO = new ethers.Contract(MTA, ERC20_ABI, ro);
 const mtbRO = new ethers.Contract(MTB, ERC20_ABI, ro);
 
 const fmt = wei => { try { return Number(ethers.formatEther(wei)).toLocaleString('en-US', { maximumFractionDigits: 4 }); } catch { return '—'; } };
-const setStatus = (t, err) => { const s = $('status'); s.textContent = t || ''; s.className = err ? 'err' : ''; };
+function setStatus(el, t, cls) { const s = $(el); s.textContent = t || ''; s.className = cls || ''; }
 
-async function ensureChain() {
-  if (!window.ethereum) throw new Error('MetaMask не найден');
+// ---- MetaMask detection (also handles multiple wallets / EIP-5749) ----
+function findWallet() {
+  const eth = window.ethereum;
+  if (!eth) return null;
+  if (Array.isArray(eth.providers) && eth.providers.length) {
+    return eth.providers.find(p => p && (p.isMetaMask || p.isRabby || p.isTrust)) || eth.providers[0];
+  }
+  return eth;
+}
+
+function diagnostics(wallet) {
+  const lines = [
+    'URL: ' + location.href,
+    'Протокол страницы: ' + location.protocol,
+    'RPC: ' + RPC,
+    'window.ethereum: ' + (window.ethereum ? 'есть' : 'НЕТ'),
+    'кошелёк: ' + (wallet ? (wallet.isMetaMask ? 'MetaMask' : (wallet.isRabby ? 'Rabby' : wallet.isTrust ? 'Trust' : 'какой-то инжект')) : '—'),
+    'ethers.js: ' + (typeof ethers !== 'undefined' ? 'загружен' : 'НЕ загружен (нет интернета?)')
+  ];
+  if (location.protocol === 'https:' && RPC.startsWith('http:')) {
+    lines.push('', 'ВНИМАНИЕ: https-страница + http-RPC = mixed content, браузер может блокировать запросы к ноде.');
+    lines.push('Открой локальную версию: http://127.0.0.1:8080/dex.html');
+  }
+  $('diag').textContent = lines.join('\n');
+  $('diagBox').style.display = 'block';
+}
+
+function checkWallet() {
+  const wallet = findWallet();
+  if (wallet) {
+    setStatus('status', 'MetaMask найден. Нажми «Подключить MetaMask».', '');
+    return wallet;
+  }
+  setStatus('status', 'MetaMask не обнаружен на этой странице. Ниже — почему и что делать.', 'err');
+  diagnostics(null);
+  return null;
+}
+
+$('check').onclick = checkWallet;
+
+// ---- connect ----
+async function ensureChain(wallet) {
   const hex = '0x' + CHAIN_ID.toString(16);
-  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
+  try { await wallet.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
   catch (e) {
-    if (e.code === 4902) {
-      await window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{
+    if (e.code === 4902 || e.code === -32603) {
+      await wallet.request({ method: 'wallet_addEthereumChain', params: [{
         chainId: hex, chainName: 'Matrix Testnet',
         nativeCurrency: { name: 'dots', symbol: 'dots', decimals: 18 },
         rpcUrls: [RPC], blockExplorerUrls: [EXPLORER]
@@ -138,17 +186,33 @@ async function ensureChain() {
   }
 }
 
+$('connect').onclick = async () => {
+  const wallet = findWallet();
+  if (!wallet) { checkWallet(); return; }
+  try {
+    await ensureChain(wallet);
+    provider = new ethers.BrowserProvider(wallet);
+    await provider.send('eth_requestAccounts', []);
+    signer = await provider.getSigner();
+    account = await signer.getAddress();
+    const chainId = Number((await provider.getNetwork()).chainId);
+    if (chainId !== CHAIN_ID) throw new Error('Сеть в MetaMask: ' + chainId + ', ожидалось 122122');
+    $('who').textContent = account.slice(0, 6) + '…' + account.slice(-4);
+    $('swap').disabled = false; $('mint').disabled = false; $('addLiq').disabled = false;
+    setStatus('status', 'Подключено.');
+    refresh();
+  } catch (e) { setStatus('status', 'Ошибка: ' + (e.shortMessage || e.message), 'err'); }
+};
+
+// ---- data ----
 async function refresh() {
   $('poolInfo').textContent = 'Пул: загрузка…';
   try {
     const [ra, rb, price] = await Promise.all([swapRO.reserveA(), swapRO.reserveB(), swapRO.getPriceAInB()]);
     $('poolInfo').textContent = `Пул: ${fmt(ra)} MTA / ${fmt(rb)} MTB · цена 1 MTA = ${Number(ethers.formatEther(price)).toFixed(4)} MTB`;
     const amt = $('amount').value;
-    if (amt && aToB) {
-      const q = await swapRO.getAmountOut(ethers.parseEther(amt), ra, rb);
-      $('quote').value = ethers.formatEther(q).slice(0, 12);
-    } else if (amt) {
-      const q = await swapRO.getAmountOut(ethers.parseEther(amt), rb, ra);
+    if (amt && Number(amt) > 0) {
+      const q = await swapRO.getAmountOut(ethers.parseEther(amt), aToB ? ra : rb, aToB ? rb : ra);
       $('quote').value = ethers.formatEther(q).slice(0, 12);
     } else $('quote').value = '';
     if (account) {
@@ -168,86 +232,71 @@ function updateDir() {
   $('dirNote').textContent = aToB ? 'MTA → MTB' : 'MTB → MTA';
   refresh();
 }
-
 $('flip').onclick = () => { aToB = !aToB; updateDir(); };
 $('amount').oninput = () => refresh();
-
-$('connect').onclick = async () => {
-  try {
-    await ensureChain();
-    provider = new ethers.BrowserProvider(window.ethereum);
-    await provider.send('eth_requestAccounts', []);
-    signer = await provider.getSigner();
-    account = await signer.getAddress();
-    $('who').textContent = account.slice(0, 6) + '…' + account.slice(-4);
-    $('swap').disabled = false; $('mint').disabled = false; $('addLiq').disabled = false;
-    setStatus('Подключено.');
-    refresh();
-  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
-};
 
 $('mint').onclick = async () => {
   try {
     const mta = new ethers.Contract(MTA, ERC20_ABI, signer);
     const mtb = new ethers.Contract(MTB, ERC20_ABI, signer);
-    setStatus('Минтим 10 MTA + 10 MTB…');
+    setStatus('swapStatus', 'Минтим 10 MTA + 10 MTB…');
     let tx = await mta.mint(account, ethers.parseEther('10'));
     await tx.wait();
     tx = await mtb.mint(account, ethers.parseEther('10'));
     await tx.wait();
-    setStatus('Готово: 10 MTA + 10 MTB на кошельке.');
+    setStatus('swapStatus', 'Готово: 10 MTA + 10 MTB на кошельке.');
     refresh();
-  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+  } catch (e) { setStatus('swapStatus', 'Ошибка: ' + (e.shortMessage || e.message), 'err'); }
 };
 
 $('swap').onclick = async () => {
   try {
     const amt = $('amount').value;
-    if (!amt || Number(amt) <= 0) return setStatus('Введи сумму', true);
+    if (!amt || Number(amt) <= 0) return setStatus('swapStatus', 'Введи сумму', 'err');
     const amountIn = ethers.parseEther(amt);
     const ra = await swapRO.reserveA(), rb = await swapRO.reserveB();
     const out = await swapRO.getAmountOut(amountIn, aToB ? ra : rb, aToB ? rb : ra);
-    const minOut = out * 995n / 1000n; // 0.5% slippage
+    const minOut = out * 995n / 1000n;
     const tokenIn = aToB ? MTA : MTB;
     const erc = new ethers.Contract(tokenIn, ERC20_ABI, signer);
-    setStatus('Проверяем approve…');
+    setStatus('swapStatus', 'Проверяем approve…');
     const allow = await erc.allowance(account, SWAP);
     if (allow < amountIn) {
-      setStatus('Approve…');
       const ap = await erc.approve(SWAP, ethers.MaxUint256);
       await ap.wait();
     }
-    setStatus('Swap…');
+    setStatus('swapStatus', 'Swap…');
     const swap = new ethers.Contract(SWAP, SWAP_ABI, signer);
     const tx = aToB ? await swap.swapAForB(amountIn, minOut) : await swap.swapBForA(amountIn, minOut);
-    setStatus('Tx: ' + tx.hash.slice(0, 18) + '… ждём подтверждения');
+    setStatus('swapStatus', 'Tx: ' + tx.hash.slice(0, 18) + '… ждём подтверждения');
     await tx.wait();
-    setStatus('Swap выполнен ✔ ' + tx.hash.slice(0, 18) + '…');
+    setStatus('swapStatus', 'Swap выполнен ✔ ' + tx.hash.slice(0, 18) + '…');
     refresh();
-  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+  } catch (e) { setStatus('swapStatus', 'Ошибка: ' + (e.shortMessage || e.message), 'err'); }
 };
 
 $('addLiq').onclick = async () => {
   try {
     const a = $('liqA').value || '0', b = $('liqB').value || '0';
-    if (Number(a) <= 0 || Number(b) <= 0) return setStatus('Введи обе суммы', true);
+    if (Number(a) <= 0 || Number(b) <= 0) return setStatus('swapStatus', 'Введи обе суммы', 'err');
     const amountA = ethers.parseEther(a), amountB = ethers.parseEther(b);
     const ta = new ethers.Contract(MTA, ERC20_ABI, signer);
     const tb = new ethers.Contract(MTB, ERC20_ABI, signer);
-    setStatus('Approve MTA/MTB…');
+    setStatus('swapStatus', 'Approve MTA/MTB…');
     const [aa, ab] = await Promise.all([ta.allowance(account, SWAP), tb.allowance(account, SWAP)]);
     if (aa < amountA) { const t = await ta.approve(SWAP, ethers.MaxUint256); await t.wait(); }
     if (ab < amountB) { const t = await tb.approve(SWAP, ethers.MaxUint256); await t.wait(); }
-    setStatus('Добавляем ликвидность…');
+    setStatus('swapStatus', 'Добавляем ликвидность…');
     const swap = new ethers.Contract(SWAP, SWAP_ABI, signer);
     const tx = await swap.addLiquidity(amountA, amountB);
     await tx.wait();
-    setStatus('Ликвидность добавлена ✔');
+    setStatus('swapStatus', 'Ликвидность добавлена ✔');
     refresh();
-  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+  } catch (e) { setStatus('swapStatus', 'Ошибка: ' + (e.shortMessage || e.message), 'err'); }
 };
 
 refresh();
+checkWallet();
 </script>
 </body>
 </html>
