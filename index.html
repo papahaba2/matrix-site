@@ -50,7 +50,7 @@ td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #1a1f2a}th{color:v
 
 <script>
 const RPC = localStorage.getItem('matrix_rpc') || 'http://127.0.0.1:8545';
-const EXPLORER = localStorage.getItem('matrix_explorer') || '';
+const EXPLORER = localStorage.getItem('matrix_explorer') || 'http://127.0.0.1:4000';
 document.getElementById('rpcv').textContent = RPC;
 if (EXPLORER) document.getElementById('explv').textContent = EXPLORER;
 
