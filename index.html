@@ -43,6 +43,16 @@ td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #1a1f2a}th{color:v
   </div>
 
   <div class="card">
+    <h2>DEX & токены (testnet)</h2>
+    <table>
+      <tr><th>MTA (Matrix Alpha)</th><td class="mono"><a id="mta">0x963401581067e0BDAec37404e64E0720dd5eF5E9</a></td></tr>
+      <tr><th>MTB (Matrix Beta)</th><td class="mono"><a id="mtb">0x469038fC9514298b2A74bf8B2806764d6292f73C</a></td></tr>
+      <tr><th>MiniSwap (AMM, 0.3%)</th><td class="mono"><a id="dex">0x1d0c74933A9acE90CEFD88c2D5Bc413b4f229bfD</a></td></tr>
+    </table>
+    <p style="color:var(--mut);margin:10px 0 0">Открой контракт в Blockscout → вкладка «Write contract» → подключи MetaMask → <b>swapAForB</b> / <b>swapBForA</b>, либо добавь токены в MetaMask (Import tokens) по адресам выше.</p>
+  </div>
+
+  <div class="card">
     <h2>Faucet</h2>
     <p style="color:var(--mut)">Тестовые dots для первых тестеров — скоро. Форма появится здесь после публичного RPC.</p>
   </div>
@@ -51,6 +61,10 @@ td,th{text-align:left;padding:6px 8px;border-bottom:1px solid #1a1f2a}th{color:v
 <script>
 const RPC = localStorage.getItem('matrix_rpc') || 'http://127.0.0.1:8545';
 const EXPLORER = localStorage.getItem('matrix_explorer') || 'http://127.0.0.1:4000';
+const linkExplorer = (id, addr) => { const el = document.getElementById(id); if (el && EXPLORER) { el.href = EXPLORER + '/address/' + addr; el.target = '_blank'; el.textContent = addr + ' ↗'; } };
+linkExplorer('mta','0x963401581067e0BDAec37404e64E0720dd5eF5E9');
+linkExplorer('mtb','0x469038fC9514298b2A74bf8B2806764d6292f73C');
+linkExplorer('dex','0x1d0c74933A9acE90CEFD88c2D5Bc413b4f229bfD');
 document.getElementById('rpcv').textContent = RPC;
 if (EXPLORER) document.getElementById('explv').textContent = EXPLORER;
 
