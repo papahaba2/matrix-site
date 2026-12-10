@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MiniSwap — Matrix testnet</title>
+<style>
+:root{--bg:#0b0d12;--card:#12151d;--line:#232936;--text:#e8ebf2;--mut:#8892a6;--acc:#5b8cff;--ok:#37c26a;--err:#ff5c6c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,"Segoe UI",Roboto,Arial;display:flex;justify-content:center;padding:28px 14px}
+.wrap{width:100%;max-width:440px}
+h1{font-size:20px;margin:0 0 2px}
+.sub{color:var(--mut);font-size:12px;margin-bottom:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.tokenrow{display:flex;align-items:center;gap:8px;background:#0a0c11;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:8px}
+.tokenrow input{background:transparent;border:0;color:var(--text);font:inherit;font-size:18px;width:100%;outline:none}
+.sym{font-weight:700;white-space:nowrap;color:var(--acc)}
+.bal{font-size:11px;color:var(--mut);margin-top:-4px;margin-bottom:8px;display:flex;justify-content:space-between}
+button{cursor:pointer;border:0;border-radius:10px;padding:11px 14px;font:inherit;font-weight:600;background:var(--acc);color:#fff;width:100%;margin-top:6px}
+button.sec{background:#1b2130;color:var(--text)}
+button:disabled{opacity:.5;cursor:default}
+.arrow{text-align:center;margin:-4px 0;position:relative;z-index:2}
+.arrow span{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:3px 10px;cursor:pointer;color:var(--mut)}
+#status{margin-top:10px;font-size:12px;min-height:18px;color:var(--ok);word-break:break-word}
+#status.err{color:var(--err)}
+.row{display:flex;gap:8px}
+.row button{margin-top:0}
+.mut{color:var(--mut);font-size:12px}
+.link{color:var(--acc);text-decoration:none}
+h2{font-size:13px;color:var(--mut);font-weight:600;margin:0 0 10px;text-transform:uppercase;letter-spacing:.04em}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>MiniSwap <span style="color:var(--acc)">MTA/MTB</span></h1>
+  <div class="sub">Matrix testnet · AMM 0.30% · <a class="link" href="index.html">← сайт сети</a></div>
+
+  <div class="card">
+    <div class="mut" style="margin-bottom:8px">Кошелёк: <span id="who" style="color:var(--text)">не подключён</span></div>
+    <button class="sec" id="connect">Подключить MetaMask</button>
+    <button class="sec" id="mint" disabled>Получить тестовые 10 MTA + 10 MTB (бесплатно)</button>
+  </div>
+
+  <div class="card">
+    <h2>Swap</h2>
+    <div class="tokenrow">
+      <input id="amount" placeholder="0.0" inputmode="decimal">
+      <span class="sym" id="symIn">MTA</span>
+    </div>
+    <div class="bal"><span>Баланс: <span id="balIn">—</span></span><span id="dirNote"></span></div>
+
+    <div class="arrow"><span id="flip">⇅ поменять</span></div>
+
+    <div class="tokenrow">
+      <input id="quote" placeholder="0.0" readonly>
+      <span class="sym" id="symOut">MTB</span>
+    </div>
+    <div class="bal"><span>Баланс: <span id="balOut">—</span></span><span id="rate"></span></div>
+
+    <button id="swap" disabled>Swap</button>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>Ликвидность</h2>
+    <div class="row">
+      <div style="flex:1"><input id="liqA" placeholder="MTA" inputmode="decimal"></div>
+      <div style="flex:1"><input id="liqB" placeholder="MTB" inputmode="decimal"></div>
+    </div>
+    <button class="sec" id="addLiq" disabled>Добавить ликвидность</button>
+    <div class="mut" id="poolInfo" style="margin-top:8px">—</div>
+  </div>
+
+  <div class="card">
+    <div class="mut">DEX: <a class="link" id="dexLink" target="_blank">—</a></div>
+    <div class="mut">Токены: <a class="link" id="taLink" target="_blank">MTA</a> · <a class="link" id="tbLink" target="_blank">MTB</a></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<script>
+const RPC = localStorage.getItem('matrix_rpc') || 'http://127.0.0.1:8545';
+const EXPLORER = localStorage.getItem('matrix_explorer') || 'http://127.0.0.1:4000';
+const CHAIN_ID = 122122;
+
+const MTA = '0x963401581067e0BDAec37404e64E0720dd5eF5E9';
+const MTB = '0x469038fC9514298b2A74bf8B2806764d6292f73C';
+const SWAP = '0x1d0c74933A9acE90CEFD88c2D5Bc413b4f229bfD';
+
+const ERC20_ABI = [
+  'function balanceOf(address) view returns (uint256)',
+  'function approve(address,uint256) returns (bool)',
+  'function allowance(address,address) view returns (uint256)',
+  'function mint(address,uint256)',
+  'function decimals() view returns (uint8)'
+];
+const SWAP_ABI = [
+  'function swapAForB(uint256,uint256) returns (uint256)',
+  'function swapBForA(uint256,uint256) returns (uint256)',
+  'function addLiquidity(uint256,uint256) returns (uint256)',
+  'function getAmountOut(uint256,uint256,uint256) view returns (uint256)',
+  'function getPriceAInB() view returns (uint256)',
+  'function reserveA() view returns (uint256)',
+  'function reserveB() view returns (uint256)',
+  'function lpShares(address) view returns (uint256)',
+  'function totalLPShares() view returns (uint256)'
+];
+const ABI_RAW = ['function getPriceAInB() view returns (uint256)'];
+
+const $ = id => document.getElementById(id);
+let provider, signer, account, aToB = true;
+
+document.getElementById('dexLink').href = EXPLORER + '/address/' + SWAP;
+document.getElementById('dexLink').textContent = SWAP.slice(0, 10) + '…' + SWAP.slice(-6);
+document.getElementById('taLink').href = EXPLORER + '/address/' + MTA;
+document.getElementById('tbLink').href = EXPLORER + '/address/' + MTB;
+
+const ro = new ethers.JsonRpcProvider(RPC, CHAIN_ID, { staticNetwork: true });
+const swapRO = new ethers.Contract(SWAP, SWAP_ABI, ro);
+const mtaRO = new ethers.Contract(MTA, ERC20_ABI, ro);
+const mtbRO = new ethers.Contract(MTB, ERC20_ABI, ro);
+
+const fmt = wei => { try { return Number(ethers.formatEther(wei)).toLocaleString('en-US', { maximumFractionDigits: 4 }); } catch { return '—'; } };
+const setStatus = (t, err) => { const s = $('status'); s.textContent = t || ''; s.className = err ? 'err' : ''; };
+
+async function ensureChain() {
+  if (!window.ethereum) throw new Error('MetaMask не найден');
+  const hex = '0x' + CHAIN_ID.toString(16);
+  try { await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hex }] }); }
+  catch (e) {
+    if (e.code === 4902) {
+      await window.ethereum.request({ method: 'wallet_addEthereumChain', params: [{
+        chainId: hex, chainName: 'Matrix Testnet',
+        nativeCurrency: { name: 'dots', symbol: 'dots', decimals: 18 },
+        rpcUrls: [RPC], blockExplorerUrls: [EXPLORER]
+      }] });
+    } else throw e;
+  }
+}
+
+async function refresh() {
+  $('poolInfo').textContent = 'Пул: загрузка…';
+  try {
+    const [ra, rb, price] = await Promise.all([swapRO.reserveA(), swapRO.reserveB(), swapRO.getPriceAInB()]);
+    $('poolInfo').textContent = `Пул: ${fmt(ra)} MTA / ${fmt(rb)} MTB · цена 1 MTA = ${Number(ethers.formatEther(price)).toFixed(4)} MTB`;
+    const amt = $('amount').value;
+    if (amt && aToB) {
+      const q = await swapRO.getAmountOut(ethers.parseEther(amt), ra, rb);
+      $('quote').value = ethers.formatEther(q).slice(0, 12);
+    } else if (amt) {
+      const q = await swapRO.getAmountOut(ethers.parseEther(amt), rb, ra);
+      $('quote').value = ethers.formatEther(q).slice(0, 12);
+    } else $('quote').value = '';
+    if (account) {
+      const [ba, bb, lp] = await Promise.all([mtaRO.balanceOf(account), mtbRO.balanceOf(account), swapRO.lpShares(account)]);
+      $('balIn').textContent = fmt(aToB ? ba : bb);
+      $('balOut').textContent = fmt(aToB ? bb : ba);
+      const rate = aToB ? price : (await swapRO.getPriceBInA());
+      $('rate').textContent = `1 ${aToB ? 'MTA' : 'MTB'} = ${Number(ethers.formatEther(rate)).toFixed(4)} ${aToB ? 'MTB' : 'MTA'}`;
+      if (lp > 0n) $('poolInfo').textContent += ` · твои LP: ${fmt(lp)}`;
+    }
+  } catch (e) { $('poolInfo').textContent = 'Пул недоступен: ' + (e.shortMessage || e.message); }
+}
+
+function updateDir() {
+  $('symIn').textContent = aToB ? 'MTA' : 'MTB';
+  $('symOut').textContent = aToB ? 'MTB' : 'MTA';
+  $('dirNote').textContent = aToB ? 'MTA → MTB' : 'MTB → MTA';
+  refresh();
+}
+
+$('flip').onclick = () => { aToB = !aToB; updateDir(); };
+$('amount').oninput = () => refresh();
+
+$('connect').onclick = async () => {
+  try {
+    await ensureChain();
+    provider = new ethers.BrowserProvider(window.ethereum);
+    await provider.send('eth_requestAccounts', []);
+    signer = await provider.getSigner();
+    account = await signer.getAddress();
+    $('who').textContent = account.slice(0, 6) + '…' + account.slice(-4);
+    $('swap').disabled = false; $('mint').disabled = false; $('addLiq').disabled = false;
+    setStatus('Подключено.');
+    refresh();
+  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+};
+
+$('mint').onclick = async () => {
+  try {
+    const mta = new ethers.Contract(MTA, ERC20_ABI, signer);
+    const mtb = new ethers.Contract(MTB, ERC20_ABI, signer);
+    setStatus('Минтим 10 MTA + 10 MTB…');
+    let tx = await mta.mint(account, ethers.parseEther('10'));
+    await tx.wait();
+    tx = await mtb.mint(account, ethers.parseEther('10'));
+    await tx.wait();
+    setStatus('Готово: 10 MTA + 10 MTB на кошельке.');
+    refresh();
+  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+};
+
+$('swap').onclick = async () => {
+  try {
+    const amt = $('amount').value;
+    if (!amt || Number(amt) <= 0) return setStatus('Введи сумму', true);
+    const amountIn = ethers.parseEther(amt);
+    const ra = await swapRO.reserveA(), rb = await swapRO.reserveB();
+    const out = await swapRO.getAmountOut(amountIn, aToB ? ra : rb, aToB ? rb : ra);
+    const minOut = out * 995n / 1000n; // 0.5% slippage
+    const tokenIn = aToB ? MTA : MTB;
+    const erc = new ethers.Contract(tokenIn, ERC20_ABI, signer);
+    setStatus('Проверяем approve…');
+    const allow = await erc.allowance(account, SWAP);
+    if (allow < amountIn) {
+      setStatus('Approve…');
+      const ap = await erc.approve(SWAP, ethers.MaxUint256);
+      await ap.wait();
+    }
+    setStatus('Swap…');
+    const swap = new ethers.Contract(SWAP, SWAP_ABI, signer);
+    const tx = aToB ? await swap.swapAForB(amountIn, minOut) : await swap.swapBForA(amountIn, minOut);
+    setStatus('Tx: ' + tx.hash.slice(0, 18) + '… ждём подтверждения');
+    await tx.wait();
+    setStatus('Swap выполнен ✔ ' + tx.hash.slice(0, 18) + '…');
+    refresh();
+  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+};
+
+$('addLiq').onclick = async () => {
+  try {
+    const a = $('liqA').value || '0', b = $('liqB').value || '0';
+    if (Number(a) <= 0 || Number(b) <= 0) return setStatus('Введи обе суммы', true);
+    const amountA = ethers.parseEther(a), amountB = ethers.parseEther(b);
+    const ta = new ethers.Contract(MTA, ERC20_ABI, signer);
+    const tb = new ethers.Contract(MTB, ERC20_ABI, signer);
+    setStatus('Approve MTA/MTB…');
+    const [aa, ab] = await Promise.all([ta.allowance(account, SWAP), tb.allowance(account, SWAP)]);
+    if (aa < amountA) { const t = await ta.approve(SWAP, ethers.MaxUint256); await t.wait(); }
+    if (ab < amountB) { const t = await tb.approve(SWAP, ethers.MaxUint256); await t.wait(); }
+    setStatus('Добавляем ликвидность…');
+    const swap = new ethers.Contract(SWAP, SWAP_ABI, signer);
+    const tx = await swap.addLiquidity(amountA, amountB);
+    await tx.wait();
+    setStatus('Ликвидность добавлена ✔');
+    refresh();
+  } catch (e) { setStatus('Ошибка: ' + (e.shortMessage || e.message), true); }
+};
+
+refresh();
+</script>
+</body>
+</html>
